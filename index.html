@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="robots" content="noindex, nofollow, noarchive" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Закрытый кабинет · Дмитрий НейроШеф</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2315803d'/%3E%3Cpath d='M16 5l3.1 6.8 7.4 1.1-5.4 5.2 1.3 7.4L16 21.9 9.6 25.5l1.3-7.4-5.4-5.2 7.4-1.1z' fill='%23bef264'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles.css?v=1" />
+</head>
+<body>
+  <!-- ==================== LOCK GATE SCREEN ==================== -->
+  <main id="gateScreen" class="gate-screen">
+    <div class="gate-card">
+      <div class="gate-top-row">
+        <div class="brand-static">
+          <span class="brand-logo" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2L14.8 8.2L21 9.2L16.5 13.7L17.6 20L12 16.9L6.4 20L7.5 13.7L3 9.2L9.2 8.2L12 2Z"/>
+            </svg>
+          </span>
+          <div class="brand-text">
+            <span class="brand-name">НейроШеф</span>
+            <span class="brand-sub">Личный кабинет покупателя</span>
+          </div>
+        </div>
+        <button type="button" class="icon-pill" id="gateThemeToggle" title="Переключить тему" aria-label="Переключить тему">
+          <svg class="moon-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg class="sun-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+        </button>
+      </div>
+
+      <div class="gate-badge">
+        <span class="dot-pulse"></span>
+        Доступ защищён персональным ключом
+      </div>
+
+      <h1>Вход в закрытый кабинет</h1>
+      <p class="gate-desc">
+        Введите ваш персональный ключ из сообщения на Авито, чтобы открыть пошаговую интерактивную инструкцию, помощник по настройке, базу 1000 промптов и все бонусы.
+      </p>
+
+      <form id="keyForm" class="key-form" novalidate>
+        <label for="keyInput" class="key-label">Персональный ключ доступа</label>
+        <div class="key-input-wrap">
+          <input
+            type="text"
+            id="keyInput"
+            name="access_key"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            placeholder="NS-XXXX-XXXX"
+            maxlength="16"
+            required
+          />
+          <button type="button" class="key-paste-btn" id="pasteKeyBtn" title="Вставить из буфера">Вставить</button>
+        </div>
+
+        <div id="gateError" class="gate-error" role="alert" hidden></div>
+
+        <button type="submit" class="btn btn-primary btn-lg gate-submit" id="unlockBtn">
+          <span class="btn-label">Открыть доступ</span>
+          <span class="btn-spinner" hidden></span>
+        </button>
+      </form>
+
+      <div class="gate-features">
+        <div class="gate-feat"><span>✓</span> Пошаговый запуск под iPhone, Android и ПК</div>
+        <div class="gate-feat"><span>✓</span> Интерактивный помощник по частым вопросам</div>
+        <div class="gate-feat"><span>✓</span> База 1000 промптов, PDF v2.0 и видео-бонус</div>
+      </div>
+
+      <p class="gate-foot-note">
+        Ключ сохраняется в вашем браузере автоматически — повторно вводить его не придётся.
+      </p>
+    </div>
+  </main>
+
+  <!-- ==================== UNLOCKED PORTAL SHELL ==================== -->
+  <div id="portalShell" class="portal-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand" id="brandHome" role="button" tabindex="0" aria-label="На главную">
+          <span class="brand-logo" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2L14.8 8.2L21 9.2L16.5 13.7L17.6 20L12 16.9L6.4 20L7.5 13.7L3 9.2L9.2 8.2L12 2Z"/>
+            </svg>
+          </span>
+          <div class="brand-text">
+            <span class="brand-name">НейроШеф</span>
+            <span class="brand-sub">Личный кабинет · 2026</span>
+          </div>
+        </div>
+
+        <nav class="main-nav" aria-label="Разделы кабинета">
+          <button type="button" class="nav-btn active" data-tab="start">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+            <span>Доступ</span>
+          </button>
+          <button type="button" class="nav-btn" data-tab="help">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <span>Помощь <small>8</small></span>
+          </button>
+          <button type="button" class="nav-btn" data-tab="prompts">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            <span>Промпты <small>1000</small></span>
+          </button>
+          <button type="button" class="nav-btn" data-tab="bonuses">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+            <span>VPN и Бонус</span>
+          </button>
+        </nav>
+
+        <div class="topbar-actions">
+          <span class="active-key-pill" id="activeKeyBadge" title="Ваш активный ключ доступа"></span>
+          <button type="button" class="icon-pill" id="portalThemeToggle" title="Переключить тему" aria-label="Переключить тему">
+            <svg class="moon-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <svg class="sun-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+          </button>
+          <button type="button" class="icon-pill icon-pill-logout" id="logoutBtn" title="Выйти / сменить ключ" aria-label="Выйти">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Tab 1: Start & Access Guide -->
+    <section id="tab-start" class="portal-tab active">
+      <div class="portal-container" id="startMount"></div>
+    </section>
+
+    <!-- Tab 2: Interactive Troubleshooter -->
+    <section id="tab-help" class="portal-tab">
+      <div class="portal-container" id="helpMount"></div>
+    </section>
+
+    <!-- Tab 3: 1000 Prompts Base -->
+    <section id="tab-prompts" class="portal-tab">
+      <div class="portal-container wide" id="promptsMount"></div>
+    </section>
+
+    <!-- Tab 4: VPN & Video Bonus + PDF -->
+    <section id="tab-bonuses" class="portal-tab">
+      <div class="portal-container" id="bonusesMount"></div>
+    </section>
+
+    <footer class="footer">
+      <div class="footer-inner">
+        <div><strong>Дмитрий НейроШеф</strong> · Закрытый кабинет покупателя · 2026</div>
+        <div class="footer-note">Доступ защищён шифрованием AES-256 · Работает без VPN</div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Fullscreen Image Lightbox -->
+  <div class="lightbox" id="lightbox" hidden>
+    <button type="button" class="lightbox-close" id="lightboxClose" aria-label="Закрыть">&times;</button>
+    <img id="lightboxImg" src="" alt="Увеличенный скриншот" />
+    <div class="lightbox-caption" id="lightboxCaption"></div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js?v=1"></script>
+</body>
+</html>
