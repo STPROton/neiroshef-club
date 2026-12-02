@@ -1,5 +1,5 @@
 /* ==========================================================================
-   НейроШеф · Закрытый кабинет покупателя · Web Crypto AES-256-GCM Engine
+   НейроШеф · Закрытый кабинет покупателя v2.0 · Web Crypto AES-256-GCM
    Zero External CDNs · Zero Unencrypted Content in Source
    ========================================================================== */
 
@@ -10,6 +10,8 @@
   const STORAGE_THEME = "ns_club_theme_v1";
   const STORAGE_DEVICE = "ns_club_device_v1";
   const STORAGE_DONE = "ns_club_done_v1";
+  const STORAGE_MODE = "ns_club_readmode_v1";
+  const STORAGE_EMAIL = "ns_club_saved_email_v1";
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -24,6 +26,12 @@
     tab: "start",
     bonusSub: "flow", // flow | vpn | pdf
     device: detectDefaultDevice(),
+    readMode: loadReadMode(), // "list" | "wizard"
+    stageStepIdx: { "stage-1": 0, "stage-2": 0, "stage-3": 0 },
+    flippedImgs: new Set(), // img block keys manually flipped between mobile/pc
+    savedEmail: loadString(STORAGE_EMAIL, ""),
+    simStep: 0, // 0=open model, 1=pick image tab, 2=pick model, 3=send, 4=done
+    simModel: "",
     doneStages: new Set(loadJson(STORAGE_DONE, [])),
     promptsIframeLoaded: false,
   };
@@ -35,6 +43,20 @@
     if (/iPhone|iPad|iPod/i.test(ua)) return "iphone";
     if (/Android/i.test(ua)) return "android";
     return "pc";
+  }
+
+  function loadReadMode() {
+    const saved = localStorage.getItem(STORAGE_MODE);
+    if (saved === "list" || saved === "wizard") return saved;
+    return "list";
+  }
+
+  function loadString(key, fallback = "") {
+    try {
+      return localStorage.getItem(key) || fallback;
+    } catch {
+      return fallback;
+    }
   }
 
   function loadJson(key, fallback) {
@@ -50,6 +72,10 @@
     try {
       localStorage.setItem(key, JSON.stringify(val));
     } catch {}
+  }
+
+  function isMobileDevice() {
+    return state.device === "iphone" || state.device === "android";
   }
 
   function escapeHtml(str) {
@@ -68,6 +94,26 @@
     el.classList.add("show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
+  }
+
+  async function copyText(txt, okMsg = "Скопировано!") {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(txt);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = txt;
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      showToast(okMsg);
+    } catch {
+      showToast("Выделите и скопируйте текст вручную");
+    }
   }
 
   // ==================== THEME ====================
@@ -174,7 +220,7 @@
 
     setUnlockBusy(true);
     try {
-      const keysResp = await fetch("keys.json?v=1", { cache: "no-cache" });
+      const keysResp = await fetch("keys.json?v=2", { cache: "no-cache" });
       if (!keysResp.ok) throw new Error("Не удалось загрузить файл проверки ключей.");
       const keysData = await keysResp.json();
 
@@ -192,7 +238,7 @@
 
       const masterCryptoKey = await unwrapMasterKey(code, wrapped, keysData.iters || 100000);
 
-      const coreResp = await fetch("vault-core.enc?v=1", { cache: "no-cache" });
+      const coreResp = await fetch("vault-core.enc?v=2", { cache: "no-cache" });
       if (!coreResp.ok) throw new Error("Не удалось загрузить защищённые данные кабинета.");
       const coreDecrypted = await decryptVaultBytes(masterCryptoKey, await coreResp.arrayBuffer());
       const core = JSON.parse(new TextDecoder("utf-8").decode(coreDecrypted));
@@ -206,7 +252,6 @@
       } catch {}
 
       enterPortal();
-      // Load & decrypt all 71 screenshots asynchronously so UI unlocks instantly!
       loadVaultMediaInBackground();
       return true;
     } catch (err) {
@@ -224,7 +269,7 @@
     if (state.mediaLoading || state.mediaLoaded || !state.masterCryptoKey) return;
     state.mediaLoading = true;
     try {
-      const resp = await fetch("vault-media.enc?v=1");
+      const resp = await fetch("vault-media.enc?v=2");
       if (!resp.ok) return;
       const decrypted = await decryptVaultBytes(state.masterCryptoKey, await resp.arrayBuffer());
       const plain = new Uint8Array(decrypted);
@@ -252,7 +297,7 @@
     $$("img[data-vault-img]", root).forEach((img) => {
       const id = img.dataset.vaultImg;
       const url = state.mediaUrls.get(id);
-      if (url && !img.getAttribute("src")) {
+      if (url && img.getAttribute("src") !== url) {
         img.src = url;
         img.classList.add("loaded");
         const wrap = img.closest(".vault-img-wrap");
@@ -277,10 +322,10 @@
     $(".btn-spinner", btn).hidden = !busy;
   }
 
-  // ==================== RICH CONTENT RENDERER ====================
-  function renderBlocksHTML(blocks) {
+  // ==================== RICH CONTENT RENDERER (WITH DEVICE-MATCHED SCREENSHOTS) ====================
+  function renderBlocksHTML(blocks, scopeKey = "g") {
     return blocks
-      .map((b) => {
+      .map((b, idx) => {
         if (b.type === "heading") {
           const tag = b.level <= 2 ? "h2" : "h3";
           const cls = b.level <= 2 ? "rich-h2" : "rich-h3";
@@ -303,15 +348,43 @@
           return `<hr class="rich-hr" />`;
         }
         if (b.type === "image") {
-          const url = state.mediaUrls.get(b.id) || "";
+          const hasTwin = Boolean(b.mobileId);
+          const flipKey = `${scopeKey}:${b.id}:${idx}`;
+          const flipped = state.flippedImgs.has(flipKey);
+          const showMobile = hasTwin && (isMobileDevice() ? !flipped : flipped);
+          const activeImgId = showMobile ? b.mobileId : b.id;
+
+          const url = state.mediaUrls.get(activeImgId) || "";
           const loadedCls = url ? "loaded" : "";
-          const wrapCls = url ? "" : "loading";
+          const wrapCls = `${url ? "" : "loading"} ${showMobile ? "is-mobile" : ""}`;
           const capHtml = b.caption ? `<figcaption class="vault-caption">${escapeHtml(b.caption)}</figcaption>` : "";
+          const mobileNoteHtml =
+            showMobile && b.mobileNote ? `<div class="vault-mobile-note">📱 ${escapeHtml(b.mobileNote)}</div>` : "";
+
+          const barHtml = hasTwin
+            ? `
+              <div class="vault-figure-bar">
+                <span class="vault-device-tag ${showMobile ? "is-mobile" : ""}">
+                  ${
+                    showMobile
+                      ? `📱 Вид на телефоне (${state.device === "iphone" ? "iPhone" : "Android / iOS"})`
+                      : `<span class="vault-dots"><i></i><i></i><i></i></span> 💻 Вид на ПК`
+                  }
+                </span>
+                <button type="button" class="vault-flip-btn" data-flip-img="${escapeHtml(flipKey)}">
+                  ${showMobile ? "Показать на ПК" : "Показать на телефоне"}
+                </button>
+              </div>
+            `
+            : "";
+
           return `
             <figure class="vault-figure">
-              <div class="vault-img-wrap ${wrapCls}" ${url ? `data-zoom-src="${url}"` : ""} data-zoom-cap="${escapeHtml(b.caption || "Скриншот инструкции")}">
-                <img data-vault-img="${escapeHtml(b.id)}" ${url ? `src="${url}"` : ""} class="${loadedCls}" alt="${escapeHtml(b.caption || "Скриншот шага")}" />
+              ${barHtml}
+              <div class="vault-img-wrap ${wrapCls}" ${url ? `data-zoom-src="${url}"` : ""} data-zoom-cap="${escapeHtml(b.caption || (showMobile ? "Мобильный интерфейс" : "Скриншот инструкции"))}">
+                <img data-vault-img="${escapeHtml(activeImgId)}" ${url ? `src="${url}"` : ""} class="${loadedCls}" alt="${escapeHtml(b.caption || "Скриншот шага")}" />
               </div>
+              ${mobileNoteHtml}
               ${capHtml}
             </figure>
           `;
@@ -319,6 +392,195 @@
         return "";
       })
       .join("");
+  }
+
+  // ==================== EMAIL TYPO CHECKER WIDGET ====================
+  function evaluateEmail(raw) {
+    const cfg = state.core.emailCheck;
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) return null;
+
+    if (/\s/.test(trimmed)) {
+      return {
+        kind: "err",
+        msg: "В адресе есть пробел — удалите его, иначе при входе выдаст ошибку.",
+      };
+    }
+    const lower = trimmed.toLowerCase();
+    const parts = lower.split("@");
+    if (parts.length !== 2 || !parts[0] || !parts[1]) {
+      return {
+        kind: "warn",
+        msg: `Введите полный адрес целиком, например: ${cfg.placeholder}`,
+      };
+    }
+    const [user, dom] = parts;
+    if (cfg.badTypos.includes(dom)) {
+      const fixed = `${user}@${cfg.targetDomain}`;
+      return {
+        kind: "err",
+        msg: `Опечатка в домене «@${dom}»! Должно быть «@${cfg.targetDomain}».`,
+        fix: fixed,
+      };
+    }
+    if (cfg.blockedRu.some((d) => dom === d || dom.endsWith("." + d))) {
+      return {
+        kind: "err",
+        msg: `Российский адрес (@${dom}) для регистрации на платформе не подходит — используйте именно @${cfg.targetDomain}.`,
+      };
+    }
+    if (dom === cfg.targetDomain) {
+      return {
+        kind: "ok",
+        msg: `✓ Формат идеальный! Адрес сохранён только в вашем браузере — можно копировать на Этапе 2.`,
+      };
+    }
+    return {
+      kind: "warn",
+      msg: `Обратите внимание: указан домен @${dom}. Для самой стабильной работы рекомендуем @${cfg.targetDomain}.`,
+    };
+  }
+
+  function renderEmailHelperHTML() {
+    const cfg = state.core.emailCheck;
+    const check = evaluateEmail(state.savedEmail);
+    const statusHtml = check
+      ? `
+        <div class="email-status ${check.kind}">
+          ${escapeHtml(check.msg)}
+          ${check.fix ? `<button type="button" class="btn btn-primary btn-sm" style="margin-left:8px" data-fix-email="${escapeHtml(check.fix)}">Исправить на ${escapeHtml(check.fix)}</button>` : ""}
+        </div>
+      `
+      : "";
+
+    return `
+      <div class="email-helper-card">
+        <div class="email-helper-title">🛡️ Проверьте и сохраните вашу новую почту от опечаток</div>
+        <div style="font-size:13px;color:var(--text-secondary)">
+          Адрес хранится только у вас в браузере (никуда не отправляется). Мы сразу проверим, нет ли частых опечаток, и дадим кнопку копирования на Этапе 2.
+        </div>
+        <div class="email-helper-row">
+          <input type="text" id="emailCheckInput" value="${escapeHtml(state.savedEmail)}" placeholder="${escapeHtml(cfg.placeholder)}" autocomplete="off" spellcheck="false" />
+          <button type="button" class="btn btn-primary btn-sm" id="copySavedEmailBtn" ${!state.savedEmail.trim() ? "disabled" : ""}>Копировать email</button>
+        </div>
+        <div id="emailCheckStatus">${statusHtml}</div>
+      </div>
+    `;
+  }
+
+  function renderSavedEmailQuickBar() {
+    const check = evaluateEmail(state.savedEmail);
+    if (!state.savedEmail.trim() || !check || check.kind !== "ok") return "";
+    return `
+      <div class="saved-email-bar">
+        <span>Ваша проверенная почта для регистрации: <code>${escapeHtml(state.savedEmail.trim())}</code></span>
+        <button type="button" class="btn btn-primary btn-sm" data-copy-text="${escapeHtml(state.savedEmail.trim())}">Скопировать email</button>
+      </div>
+    `;
+  }
+
+  // ==================== INTERACTIVE DEVICE-MATCHED PLATFORM SIMULATOR ====================
+  function renderPlatformSimulatorHTML() {
+    const sim = state.core.simulator;
+    const mobile = isMobileDevice();
+    const s = state.simStep;
+
+    const instructions = [
+      `Шаг 1 из 4 · Нажмите на кнопку «Model ⌄» (${mobile ? "справа внизу на телефоне" : "в нижней панели окна на ПК"})`,
+      "Шаг 2 из 4 · Нажмите на 3-ю вкладку «🖼 Картинка (Image)»",
+      "Шаг 3 из 4 · Выберите модель для генерации или ретуши фото",
+      "Шаг 4 из 4 · Промпт готов! При необходимости нажмите «+» (загрузить фото) и нажмите «→» (Отправить)",
+      "🎉 Отлично! Вы за 10 секунд освоили интерфейс платформы — теперь смело повторяйте на реальном сайте!",
+    ];
+
+    const sheetOpen = s === 1 || s === 2;
+    const showModels = s === 2;
+    const chosenModel = state.simModel || "Model ⌄";
+
+    const sheetHtml = sheetOpen
+      ? `
+        <div class="sim-sheet">
+          <div style="font-size:11.5px;color:#9ca3af;font-weight:700">${showModels ? "Top Image Models" : "Выберите категорию моделей:"}</div>
+          <div class="sim-cat-tabs">
+            <button type="button" class="sim-cat-btn">T Текст</button>
+            <button type="button" class="sim-cat-btn">&lt;/&gt; Код</button>
+            <button type="button" class="sim-cat-btn ${s === 1 ? "sim-pulse" : "active"}" data-sim-action="image-tab">🖼 Картинка</button>
+            <button type="button" class="sim-cat-btn">🌐 Поиск</button>
+          </div>
+          ${
+            showModels
+              ? sim.models
+                  .map(
+                    (m) => `
+                <button type="button" class="sim-model-opt sim-pulse" data-sim-model="${escapeHtml(m.id)}">
+                  <strong>${escapeHtml(m.id)} · ${escapeHtml(m.badge)}</strong>
+                  <small>${escapeHtml(m.desc)}</small>
+                </button>
+              `
+                  )
+                  .join("")
+              : `<div style="font-size:12px;color:#9ca3af">Нажмите на подсвеченную вкладку «🖼 Картинка», чтобы открыть фото-модели.</div>`
+          }
+        </div>
+      `
+      : s === 4
+      ? `
+        <div class="sim-done-banner">
+          <div><strong>🎉 Запрос отправлен в ${escapeHtml(chosenModel)}!</strong></div>
+          <div style="font-size:12.5px">На реальной платформе картинка появится здесь через 20–40 секунд.</div>
+          <button type="button" class="btn btn-outline btn-sm" data-sim-action="reset">Пройти тренажёр ещё раз</button>
+        </div>
+      `
+      : `<div style="text-align:center;color:#9ca3af;font-size:15px;font-weight:700;padding:18px 0">🏛 ${escapeHtml(sim.brand)} · ${mobile ? "Мобильный экран" : "Экран ПК"}</div>`;
+
+    return `
+      <div class="sim-card" id="platformSimulator">
+        <div class="sim-head">
+          <div>
+            <h3>🎮 Интерактивный тренажёр интерфейса (${mobile ? "вид на телефоне" : "вид на ПК"})</h3>
+            <p>Потренируйтесь за 10 секунд нажимать нужные кнопки ровно там, где они находятся на вашем устройстве.</p>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" data-sim-action="reset">Сначала</button>
+        </div>
+
+        <div class="sim-instruction">
+          <span>${escapeHtml(instructions[s])}</span>
+          ${s < 4 ? `<span style="font-size:11.5px;opacity:0.85">Нажимайте на пульсирующую кнопку ↓</span>` : ""}
+        </div>
+
+        <div class="sim-shell ${mobile ? "is-mobile" : "is-pc"}">
+          ${
+            mobile
+              ? `<div class="sim-mobile-notch"></div>`
+              : `<div class="sim-pc-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span style="margin-left:6px">${escapeHtml(sim.brand)} · Desktop</span></div>`
+          }
+          <div class="sim-viewport">
+            <div class="sim-top-mock">
+              <span class="sim-logo-mock">${mobile ? "☰" : `🏛 ${escapeHtml(sim.brand)}`}</span>
+              <span>${mobile ? "Профиль · Вошли ✓" : "Режим: Chat / Direct · Вошли ✓"}</span>
+            </div>
+
+            ${sheetHtml}
+
+            <div class="sim-prompt-mock">
+              <div class="sim-prompt-txt ${s < 3 ? "placeholder" : ""}">
+                ${s >= 3 ? escapeHtml(sim.samplePrompt) : "Ask anything..."}
+              </div>
+              <div class="sim-prompt-bar">
+                <div class="sim-bar-left">
+                  <button type="button" class="sim-btn" title="Прикрепить своё фото для ретуши" data-sim-action="plus">+</button>
+                  <button type="button" class="sim-btn">Chat ⌄</button>
+                </div>
+                <div class="sim-bar-right">
+                  <button type="button" class="sim-btn ${s === 0 ? "sim-pulse" : ""}" data-sim-action="open-model">${escapeHtml(chosenModel)}</button>
+                  <button type="button" class="sim-btn sim-btn-send ${s === 3 ? "sim-pulse" : ""}" data-sim-action="send">→</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
   }
 
   // ==================== PORTAL RENDERING ====================
@@ -335,6 +597,17 @@
     const params = new URLSearchParams(window.location.search);
     const urlTab = params.get("tab");
     const urlSub = params.get("sub");
+    const urlDev = params.get("device");
+    const urlMode = params.get("mode");
+
+    if (urlDev && ["iphone", "android", "pc"].includes(urlDev)) {
+      state.device = urlDev;
+    }
+    if (urlMode && ["list", "wizard"].includes(urlMode)) {
+      state.readMode = urlMode;
+    }
+    renderStartTab();
+
     if (urlSub && ["flow", "vpn", "pdf"].includes(urlSub)) {
       state.bonusSub = urlSub;
       renderBonusesTab();
@@ -344,6 +617,57 @@
     } else {
       switchTab("start");
     }
+  }
+
+  function renderStageBodyHTML(st, nextStage) {
+    const extraTop = st.id === "stage-2" ? renderSavedEmailQuickBar() : st.id === "stage-3" ? renderPlatformSimulatorHTML() : "";
+    const extraBottom = st.id === "stage-1" ? renderEmailHelperHTML() : "";
+
+    if (state.readMode === "wizard" && Array.isArray(st.steps) && st.steps.length > 1) {
+      const idx = Math.max(0, Math.min(state.stageStepIdx[st.id] || 0, st.steps.length - 1));
+      const curStep = st.steps[idx];
+      const isLast = idx === st.steps.length - 1;
+
+      return `
+        ${extraTop}
+        <div class="wizard-box">
+          <div class="wizard-top">
+            <span class="wizard-counter">${escapeHtml(curStep.label)} · (${idx + 1} из ${st.steps.length})</span>
+            <div class="wizard-dots">
+              ${st.steps
+                .map(
+                  (_, i) =>
+                    `<button type="button" class="wizard-dot ${i === idx ? "active" : i < idx ? "passed" : ""}" data-wiz-stage="${st.id}" data-wiz-idx="${i}">${i + 1}</button>`
+                )
+                .join("")}
+            </div>
+          </div>
+
+          <div class="wizard-step-card">
+            ${renderBlocksHTML(curStep.blocks, `${st.id}-w${idx}`)}
+          </div>
+
+          ${isLast ? extraBottom : ""}
+
+          <div class="wizard-nav">
+            <button type="button" class="btn btn-outline btn-sm" data-wiz-stage="${st.id}" data-wiz-idx="${idx - 1}" ${idx === 0 ? "disabled" : ""}>&larr; Назад</button>
+            ${
+              !isLast
+                ? `<button type="button" class="btn btn-primary btn-sm" data-wiz-stage="${st.id}" data-wiz-idx="${idx + 1}">Следующий шаг &rarr;</button>`
+                : nextStage
+                ? `<button type="button" class="btn btn-primary btn-sm" data-finish-stage="${st.id}" data-next-anchor="#${nextStage.id}">✓ Завершить этап и к Этапу ${nextStage.num} &rarr;</button>`
+                : `<button type="button" class="btn btn-primary btn-sm" data-finish-stage="${st.id}" data-jump-tab="prompts">✓ Готово! К 1000 промптам &rarr;</button>`
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      ${extraTop}
+      ${renderBlocksHTML(st.blocks, st.id)}
+      ${extraBottom}
+    `;
   }
 
   function renderStartTab() {
@@ -370,7 +694,7 @@
               </button>
             </div>
             <div class="stage-body">
-              ${renderBlocksHTML(st.blocks)}
+              ${renderStageBodyHTML(st, nextStage)}
             </div>
             <div class="stage-foot">
               <button type="button" class="stage-check-btn ${isDone ? "checked" : ""}" data-toggle-stage="${st.id}">
@@ -400,7 +724,7 @@
               <svg class="acc-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
             </button>
             <div class="acc-panel">
-              ${renderBlocksHTML(g.blocks)}
+              ${renderBlocksHTML(g.blocks, `cap-${idx}`)}
             </div>
           </div>
         `
@@ -412,7 +736,7 @@
         <div class="club-hero-top">
           <div>
             <h1>Пошаговое получение доступа</h1>
-            <p class="club-hero-sub">Пройдите 3 коротких этапа (~7 минут). Выберите ваше устройство ниже, чтобы избежать типичных ошибок браузера.</p>
+            <p class="club-hero-sub">Пройдите 3 коротких этапа (~7 минут). Выберите ваше устройство ниже — скриншоты, стрелки и тренажёр автоматически подстроятся под ваш экран.</p>
           </div>
           <button type="button" class="btn btn-outline btn-sm" data-jump-tab="help">Что-то не получается?</button>
         </div>
@@ -427,19 +751,30 @@
           </div>
         </div>
 
-        <div class="device-bar">
-          <span class="device-bar-label">Выберите ваше устройство:</span>
-          <div class="device-pills">
-            <button type="button" class="device-pill ${state.device === "iphone" ? "active" : ""}" data-set-device="iphone">📱 iPhone / iPad</button>
-            <button type="button" class="device-pill ${state.device === "android" ? "active" : ""}" data-set-device="android">🤖 Android</button>
-            <button type="button" class="device-pill ${state.device === "pc" ? "active" : ""}" data-set-device="pc">💻 ПК (Windows / Mac)</button>
+        <div class="controls-grid">
+          <div class="device-bar">
+            <span class="device-bar-label">Ваше устройство (меняет скриншоты и тренажёр):</span>
+            <div class="device-pills">
+              <button type="button" class="device-pill ${state.device === "iphone" ? "active" : ""}" data-set-device="iphone">📱 iPhone / iPad</button>
+              <button type="button" class="device-pill ${state.device === "android" ? "active" : ""}" data-set-device="android">🤖 Android</button>
+              <button type="button" class="device-pill ${state.device === "pc" ? "active" : ""}" data-set-device="pc">💻 ПК (Windows / Mac)</button>
+            </div>
           </div>
-          <div class="device-tips-card">
-            <div class="device-tips-title">💡 ${escapeHtml(dev.badge)}:</div>
-            <ul class="device-tips-list">
-              ${dev.tips.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}
-            </ul>
+
+          <div class="device-bar">
+            <span class="device-bar-label">Режим чтения шагов:</span>
+            <div class="mode-pills">
+              <button type="button" class="mode-pill ${state.readMode === "list" ? "active" : ""}" data-set-mode="list">📄 Списком</button>
+              <button type="button" class="mode-pill ${state.readMode === "wizard" ? "active" : ""}" data-set-mode="wizard">👆 Пошагово (1 шаг = 1 экран)</button>
+            </div>
           </div>
+        </div>
+
+        <div class="device-tips-card">
+          <div class="device-tips-title">💡 ${escapeHtml(dev.badge)}:</div>
+          <ul class="device-tips-list">
+            ${dev.tips.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}
+          </ul>
         </div>
       </div>
 
@@ -451,7 +786,8 @@
               `<a class="jump-pill ${state.doneStages.has(s.id) ? "done" : ""}" href="#${s.id}">${state.doneStages.has(s.id) ? "✓ " : ""}Этап ${s.num}</a>`
           )
           .join("")}
-        <a class="jump-pill" href="#sec-caps">Все возможности платформы</a>
+        <a class="jump-pill" href="#platformSimulator">🎮 Тренажёр</a>
+        <a class="jump-pill" href="#sec-caps">Все возможности</a>
         <button type="button" class="jump-pill" data-jump-tab="prompts">База 1000 промптов</button>
         <button type="button" class="jump-pill" data-jump-tab="bonuses" data-jump-sub="vpn">Бесплатный VPN</button>
       </nav>
@@ -464,7 +800,7 @@
           </div>
         </div>
         <div class="stage-body">
-          ${renderBlocksHTML(core.main.intro)}
+          ${renderBlocksHTML(core.main.intro, "intro")}
         </div>
       </article>
 
@@ -488,6 +824,38 @@
     `;
 
     hydrateVaultImages($("#startMount"));
+
+    // Wire email checker live input
+    const emailInp = $("#emailCheckInput");
+    if (emailInp) {
+      emailInp.addEventListener("input", () => {
+        state.savedEmail = emailInp.value;
+        try {
+          localStorage.setItem(STORAGE_EMAIL, state.savedEmail);
+        } catch {}
+        const statusWrap = $("#emailCheckStatus");
+        const copyBtn = $("#copySavedEmailBtn");
+        if (copyBtn) copyBtn.disabled = !state.savedEmail.trim();
+        const check = evaluateEmail(state.savedEmail);
+        if (statusWrap) {
+          statusWrap.innerHTML = check
+            ? `<div class="email-status ${check.kind}">${escapeHtml(check.msg)}${
+                check.fix
+                  ? `<button type="button" class="btn btn-primary btn-sm" style="margin-left:8px" data-fix-email="${escapeHtml(check.fix)}">Исправить на ${escapeHtml(check.fix)}</button>`
+                  : ""
+              }</div>`
+            : "";
+        }
+      });
+    }
+
+    const copyEmailBtn = $("#copySavedEmailBtn");
+    if (copyEmailBtn) {
+      copyEmailBtn.addEventListener("click", () => {
+        const val = state.savedEmail.trim();
+        if (val) copyText(val, "Почта скопирована — вставьте её на Этапе 2!");
+      });
+    }
 
     const toggleAllBtn = $("#toggleAllCapsBtn");
     if (toggleAllBtn) {
@@ -545,7 +913,7 @@
           </div>
         </div>
         <div class="stage-body">
-          ${renderBlocksHTML(core.main.faqOriginal)}
+          ${renderBlocksHTML(core.main.faqOriginal, "faq")}
         </div>
       </article>
     `;
@@ -588,7 +956,7 @@
             </div>
           </div>
           <div class="stage-body">
-            ${renderBlocksHTML(core.flow.blocks)}
+            ${renderBlocksHTML(core.flow.blocks, "flow")}
           </div>
         </article>
       `;
@@ -603,7 +971,7 @@
             </div>
           </div>
           <div class="stage-body">
-            ${renderBlocksHTML(core.vpn.blocks)}
+            ${renderBlocksHTML(core.vpn.blocks, "vpn")}
           </div>
         </article>
       `;
@@ -696,8 +1064,7 @@
   function bindEvents() {
     const keyInput = $("#keyInput");
     keyInput.addEventListener("input", () => {
-      const formatted = normalizeKeyInput(keyInput.value);
-      keyInput.value = formatted;
+      keyInput.value = normalizeKeyInput(keyInput.value);
       $("#gateError").hidden = true;
     });
 
@@ -721,7 +1088,6 @@
     });
 
     $("#logoutBtn").addEventListener("click", logout);
-
     $("#brandHome").addEventListener("click", () => switchTab("start"));
 
     $$(".nav-btn").forEach((btn) => {
@@ -742,10 +1108,113 @@
       const devBtn = e.target.closest("[data-set-device]");
       if (devBtn) {
         state.device = devBtn.dataset.setDevice;
+        state.flippedImgs.clear();
         try {
           localStorage.setItem(STORAGE_DEVICE, state.device);
         } catch {}
         renderStartTab();
+        showToast(
+          state.device === "pc"
+            ? "Показан вид для ПК (Windows / Mac)"
+            : `Показан мобильный вид (${state.device === "iphone" ? "iPhone" : "Android"})`
+        );
+        return;
+      }
+
+      const modeBtn = e.target.closest("[data-set-mode]");
+      if (modeBtn) {
+        state.readMode = modeBtn.dataset.setMode;
+        try {
+          localStorage.setItem(STORAGE_MODE, state.readMode);
+        } catch {}
+        renderStartTab();
+        return;
+      }
+
+      const flipBtn = e.target.closest("[data-flip-img]");
+      if (flipBtn) {
+        const k = flipBtn.dataset.flipImg;
+        if (state.flippedImgs.has(k)) state.flippedImgs.delete(k);
+        else state.flippedImgs.add(k);
+        renderStartTab();
+        return;
+      }
+
+      const wizBtn = e.target.closest("[data-wiz-stage]");
+      if (wizBtn && !wizBtn.disabled) {
+        const sid = wizBtn.dataset.wizStage;
+        const nextIdx = Number(wizBtn.dataset.wizIdx);
+        state.stageStepIdx[sid] = nextIdx;
+        renderStartTab();
+        const card = $(`#${sid}`);
+        if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+      }
+
+      const finBtn = e.target.closest("[data-finish-stage]");
+      if (finBtn) {
+        const sid = finBtn.dataset.finishStage;
+        state.doneStages.add(sid);
+        saveJson(STORAGE_DONE, [...state.doneStages]);
+        renderStartTab();
+        showToast("Этап завершён!");
+        const anchor = finBtn.dataset.nextAnchor;
+        if (anchor) {
+          const target = $(anchor);
+          if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+        return;
+      }
+
+      const fixBtn = e.target.closest("[data-fix-email]");
+      if (fixBtn) {
+        state.savedEmail = fixBtn.dataset.fixEmail;
+        try {
+          localStorage.setItem(STORAGE_EMAIL, state.savedEmail);
+        } catch {}
+        renderStartTab();
+        showToast("Опечатка исправлена!");
+        return;
+      }
+
+      const copyBtn = e.target.closest("[data-copy-text]");
+      if (copyBtn) {
+        copyText(copyBtn.dataset.copyText, "Скопировано в буфер обмена!");
+        return;
+      }
+
+      const simAct = e.target.closest("[data-sim-action]");
+      if (simAct) {
+        const act = simAct.dataset.simAction;
+        if (act === "reset") {
+          state.simStep = 0;
+          state.simModel = "";
+        } else if (act === "open-model" && state.simStep === 0) {
+          state.simStep = 1;
+        } else if (act === "image-tab" && state.simStep === 1) {
+          state.simStep = 2;
+        } else if (act === "plus") {
+          showToast("Кнопка «+» прикрепляет ваше фото для ретуши или замены фона");
+          return;
+        } else if (act === "send" && state.simStep === 3) {
+          state.simStep = 4;
+          showToast("Тренажёр пройден!");
+        }
+        const simEl = $("#platformSimulator");
+        if (simEl) {
+          simEl.outerHTML = renderPlatformSimulatorHTML();
+        }
+        return;
+      }
+
+      const simMod = e.target.closest("[data-sim-model]");
+      if (simMod) {
+        state.simModel = simMod.dataset.simModel;
+        state.simStep = 3;
+        const simEl = $("#platformSimulator");
+        if (simEl) {
+          simEl.outerHTML = renderPlatformSimulatorHTML();
+        }
         return;
       }
 
@@ -804,7 +1273,6 @@
     const params = new URLSearchParams(window.location.search);
     const urlKey = params.get("key");
     if (urlKey) {
-      // Strip ?key= from URL bar immediately for cleanliness
       const cleanParams = new URLSearchParams(window.location.search);
       cleanParams.delete("key");
       const qs = cleanParams.toString();
